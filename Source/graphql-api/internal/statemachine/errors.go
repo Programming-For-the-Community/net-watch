@@ -30,3 +30,8 @@ var (
 	ErrImpossibleTransition = errors.New("this state transition is not possible via Next")
 	ErrNoStatusProvided     = errors.New("no status provided")
 )
+
+// Resume errors
+var (
+	ErrInvalidResumeState = errors.New("cannot resume a status that is not paused")
+)

@@ -11,21 +11,8 @@ import (
 // Classify reports what a single step of Next did, so callers know whether
 // to open or resolve an incident and whether to send a notification.
 //
-// Suggested API (classify.go):
-//
-//	type Event int
-//
-//	const (
-//		EventNone      Event = iota // no state change
-//		EventWentDown               // tripped the failure threshold: open incident, notify
-//		EventRecovered              // Down → Up: resolve incident, notify
-//		EventCameUp                 // Unknown → Up: first decision, no incident
-//	)
-//
-//	func Classify(prev, next Status) (Event, error)
-//
 // Classify only looks at State; counters never affect the result. Pausing
-// and resuming are user actions handled by Pause/Resume, not by Classify.
+// and resuming are user actions handled by Pause()/Resume, not by Classify.
 
 // ----------- Transitions that matter -----------
 // [ ] TestClassify_UpToDownReturnsWentDown

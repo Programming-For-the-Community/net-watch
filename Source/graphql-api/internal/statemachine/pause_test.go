@@ -3,69 +3,165 @@ package statemachine
 import (
 	"testing"
 
+	"errors"
+
 	"github.com/Programming-For-the-Community/net-watch/graphql-api/internal/model"
 )
 
-// Pause and Resume change a status in response to a user action. Paused is a
+// Pause, Resume and Reset build the status for a user action. Paused is a
 // stored state (check_status.state = 'paused'); resuming starts the check
 // over from Unknown so stale streaks don't carry across the pause.
 //
-// Suggested API (pause.go):
+// API (pause.go):
 //
-//	func Pause(s Status) (Status, error)
+//	func Pause() Status                  // paused, counters at 0
+//	func Reset() Status                  // unknown, counters at 0
 //	func Resume(s Status) (Status, error)
 //
-// Resume returns the same value as Reset (already in pause.go; its test is
-// at the bottom of this file). The difference is that Resume checks it's
-// being applied to a paused status.
+// Pause and Reset don't depend on the previous status, so they take no
+// input. Resume does: it must only reset a paused status. Calling Reset() on
+// a Down check would silently wipe its state.
 
 // ----------- Pause -----------
-// [ ] TestPause_UpStatusBecomesPaused
-// [ ] TestPause_DownStatusBecomesPaused
-// [ ] TestPause_UnknownStatusBecomesPaused
-// [ ] TestPause_ClearsCounters
-//       e.g. Up{Failures: 2} → Paused{0, 0}. Counters mean nothing while
-//       paused and are reset on resume anyway.
-// DECIDE: pausing an already-paused status is a no-op or an error.
-// A no-op makes "pause" safe to repeat (e.g. from the AI assistant).
-// [ ] TestPause_AlreadyPausedStatusIsUnchanged
-//       (or TestPause_AlreadyPausedStatusReturnsError)
-// [ ] TestPause_EmptyStateReturnsError
-// [ ] TestPause_UnrecognisedStateReturnsError
-// [ ] TestPause_NegativeCountersReturnError
-//       Pause has no thresholds, so it can only check fields on their own
+
+func TestPause_ReturnsPausedWithZeroCounters(t *testing.T) {
+	assertStatus(t, Pause(), Status{State: model.StatePaused})
+}
 
 // ----------- Resume -----------
 // [ ] TestResume_PausedStatusBecomesUnknown
+func TestResume_PausedStatusBecomesUnknown(t *testing.T) {
+	paused := Status{State: model.StatePaused}
+
+	resumed, err := Resume(paused)
+
+	if err != nil {
+		t.Fatalf("Resume(%+v) error = %v, want nil", paused, err)
+	}
+
+	assertStatus(t, resumed, Status{State: model.StateUnknown})
+}
+
 // [ ] TestResume_ResetsCountersToZero
-//       e.g. Paused{Failures: 3} → Unknown{0, 0}
+func TestResume_ResetsCountersToZero(t *testing.T) {
+	paused := Status{State: model.StatePaused}
+
+	resumed, err := Resume(paused)
+
+	if err != nil {
+		t.Fatalf("Resume(%+v) error = %v, want nil", paused, err)
+	}
+
+	assertStatus(t, resumed, Status{State: model.StateUnknown, Failures: 0, Successes: 0})
+}
+
 // [ ] TestResume_MatchesReset
-//       Resume(paused) == Reset()
+//
+//	Resume(Pause()) == Reset()
+func TestResume_MatchesReset(t *testing.T) {
+	paused := Status{State: model.StatePaused}
+
+	resumed, err := Resume(paused)
+
+	if err != nil {
+		t.Fatalf("Resume(%+v) error = %v, want nil", paused, err)
+	}
+
+	assertStatus(t, resumed, Reset())
+}
+
 // DECIDE: resuming a status that isn't paused is a no-op or an error.
 // If it's a no-op, it must return s unchanged, NOT Reset(); otherwise
 // "resume" on a Down check would silently wipe its state.
-// [ ] TestResume_UpStatusIsUnchanged         (or ...ReturnsError)
-// [ ] TestResume_DownStatusIsUnchanged       (or ...ReturnsError)
-// [ ] TestResume_UnknownStatusIsUnchanged    (or ...ReturnsError)
-// [ ] TestResume_EmptyStateReturnsError
-// [ ] TestResume_UnrecognisedStateReturnsError
+// [ ] TestResume_UpStatusReturnsError
+func TestResume_UpStatusReturnsError(t *testing.T) {
+	up := Status{State: model.StateUp, Failures: 0, Successes: 15}
 
-// ----------- Round trips -----------
-// [ ] TestPauseResume_RoundTripFromAnyStateEndsUnknown
-//       Pause then Resume from Up, Down and Unknown all end at Reset()
-// [ ] TestPauseResume_NextAfterResumeStartsFromScratch
-//       Down{Failures: 9} → Pause → Resume → Next(success) with
-//       Recovery: 2 gives Unknown{Successes: 1}, not Up
-// [ ] TestPause_NextWhilePausedIgnoresResults
-//       Pause → several Next calls (both results) → still Paused{0, 0}
+	resumed, err := Resume(up)
+
+	if !errors.Is(err, ErrInvalidResumeState) {
+		t.Fatalf("Resume(%+v) error = %v, want %v", up, err, ErrInvalidResumeState)
+	}
+
+	assertStatus(t, resumed, up)
+}
+
+// [ ] TestResume_DownStatusReturnsError
+func TestResume_DownStatusReturnsError(t *testing.T) {
+	down := Status{State: model.StateDown, Failures: 15, Successes: 0}
+
+	resumed, err := Resume(down)
+
+	if !errors.Is(err, ErrInvalidResumeState) {
+		t.Fatalf("Resume(%+v) error = %v, want %v", down, err, ErrInvalidResumeState)
+	}
+
+	assertStatus(t, resumed, down)
+}
+
+// [ ] TestResume_UnknownStatusReturnsError
+func TestResume_UnknownStatusReturnsError(t *testing.T) {
+	unknown := Status{State: model.StateUnknown, Failures: 0, Successes: 0}
+
+	resumed, err := Resume(unknown)
+
+	if !errors.Is(err, ErrInvalidResumeState) {
+		t.Fatalf("Resume(%+v) error = %v, want %v", unknown, err, ErrInvalidResumeState)
+	}
+
+	assertStatus(t, resumed, unknown)
+}
+
+// [ ] TestResume_EmptyStateReturnsError
+func TestResume_EmptyStateReturnsError(t *testing.T) {
+	s := Status{State: "", Failures: 0, Successes: 15}
+
+	resumed, err := Resume(s)
+
+	if !errors.Is(err, ErrStatusMissingStateField) {
+		t.Fatalf("Resume(%+v) error = %v, want %v", s, err, ErrStatusMissingStateField)
+	}
+
+	assertStatus(t, resumed, s)
+}
+
+// [ ] TestResume_UnrecognisedStateReturnsError
+func TestResume_UnrecognisedStateReturnsError(t *testing.T) {
+	s := Status{State: "unrecognised", Failures: 0, Successes: 15}
+
+	resumed, err := Resume(s)
+
+	if !errors.Is(err, ErrStatusUnknownState) {
+		t.Fatalf("Resume(%+v) error = %v, want %v", s, err, ErrStatusUnknownState)
+	}
+
+	assertStatus(t, resumed, s)
+}
+
+// [ ] TestResume_NegativeCountersReturnError
+func TestResume_NegativeCountersReturnError(t *testing.T) {
+	s := Status{State: model.StateUnknown, Failures: 0, Successes: -15}
+
+	resumed, err := Resume(s)
+
+	if !errors.Is(err, ErrStatusSuccessesFieldNegative) {
+		t.Fatalf("Resume(%+v) error = %v, want %v", s, err, ErrStatusSuccessesFieldNegative)
+	}
+
+	assertStatus(t, resumed, s)
+}
+
+// Scenarios that combine Pause/Resume with Next (e.g. a Down check paused,
+// resumed, then given a result) are tested where they actually happen: on a
+// stored row in internal/checkstatus (see "User actions" in apply_test.go).
+// Next's own handling of paused statuses is covered in next_test.go.
 
 // ----------- Open questions for later pieces (not tests here) -----------
-// - Pausing while Down with an open incident: resolve it, leave it open,
-//   or mark it some other way? This belongs to the incident logic, but
-//   decide it before writing those tests.
+// - Pausing while Down with an open incident: see the "Pausing" section in
+//   internal/incident/incident_test.go (recommended: resolve it on pause).
 // - Should pausing/resuming produce events for notifications or the UI?
-//   If so, add EventPaused/EventResumed and return them from Pause/Resume
-//   rather than from Classify.
+//   If so, add EventPaused/EventResumed and return them from the caller
+//   that handles the user action, not from Classify.
 
 // ----------- Reset -----------
 
