@@ -7,3 +7,9 @@ type Transition struct {
 	Next  Status
 	Event Event
 }
+
+// StateChanged compares the previous and next statuses in the transition
+// and returns true if the state has changed, false otherwise.
+func (tr Transition) StateChanged() bool {
+	return tr.Prev.State != tr.Next.State
+}

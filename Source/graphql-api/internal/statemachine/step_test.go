@@ -1,6 +1,7 @@
 package statemachine
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/Programming-For-the-Community/net-watch/graphql-api/internal/model"
@@ -33,84 +34,42 @@ import (
 // check that the two are wired together; they don't re-test either one.
 
 // ----------- Wiring -----------
-// [ ] TestStep_PrevIsTheInputStatus
-func TestStep_PrevIsTheInputStatus(t *testing.T) {
-	s := Status{State: model.StateUp, Failures: 0, Successes: 5}
-
-	tr, err := Step(s, true, defaultThresholds)
-
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	assertStatus(t, tr.Prev, s)
-}
-
-// [ ] TestStep_NextMatchesNext
+// [ ] TestStep_MatchesNextThenClassify
 //
-//	table over a handful of (status, success) pairs: tr.Next == Next(...)
-func TestStep_NextMatchesNext(t *testing.T) {
+//	table over a handful of (status, success) pairs:
+//	tr.Prev == input, tr.Next == Next(...), tr.Event == Classify(tr.Prev, tr.Next)
+func TestStep_MatchesNextThenClassify(t *testing.T) {
 	cases := []struct {
+		name    string
 		prev    Status
 		success bool
 	}{
-		{Status{State: model.StateUnknown}, true},
-		{Status{State: model.StateUnknown}, false},
-		{Status{State: model.StateUp, Successes: 5}, true},
-		{Status{State: model.StateUp, Successes: 5}, false},
-		{Status{State: model.StateDown, Failures: 3}, true},
-		{Status{State: model.StateDown, Failures: 3}, false},
+		{"unknown_success", Status{State: model.StateUnknown}, true},
+		{"unknown_failure", Status{State: model.StateUnknown}, false},
+		{"up_success", Status{State: model.StateUp, Successes: 5}, true},
+		{"up_failure", Status{State: model.StateUp, Successes: 5}, false},
+		{"down_success", Status{State: model.StateDown, Failures: 3}, true},
+		{"down_failure", Status{State: model.StateDown, Failures: 3}, false},
 	}
 
 	for _, c := range cases {
-		tr, err := Step(c.prev, c.success, defaultThresholds)
+		t.Run(c.name, func(t *testing.T) {
+			tr, err := Step(c.prev, c.success, defaultThresholds)
+			if err != nil {
+				t.Fatalf("Step(%+v, %v) error = %v, want nil", c.prev, c.success, err)
+			}
 
-		if err != nil {
-			t.Fatalf("Step(%+v, %v) error = %v, want nil", c.prev, c.success, err)
-		}
+			assertStatus(t, tr.Prev, c.prev)
+			assertStatus(t, tr.Next, mustNext(t, c.prev, c.success, defaultThresholds))
 
-		expectedNext, expectedErr := Next(c.prev, c.success, defaultThresholds)
-
-		if expectedErr != nil {
-			t.Fatalf("Next(%+v, %v) error = %v, want nil", c.prev, c.success, expectedErr)
-		}
-
-		assertStatus(t, tr.Next, expectedNext)
-	}
-}
-
-// [ ] TestStep_EventMatchesClassify
-//
-//	same table: tr.Event == Classify(tr.Prev, tr.Next)
-func TestStep_EventMatchesClassify(t *testing.T) {
-	cases := []struct {
-		prev    Status
-		success bool
-	}{
-		{Status{State: model.StateUnknown}, true},
-		{Status{State: model.StateUnknown}, false},
-		{Status{State: model.StateUp, Successes: 5}, true},
-		{Status{State: model.StateUp, Successes: 5}, false},
-		{Status{State: model.StateDown, Failures: 3}, true},
-		{Status{State: model.StateDown, Failures: 3}, false},
-	}
-
-	for _, c := range cases {
-		tr, err := Step(c.prev, c.success, defaultThresholds)
-
-		if err != nil {
-			t.Fatalf("Step(%+v, %v) error = %v, want nil", c.prev, c.success, err)
-		}
-
-		expectedEvent, expectedErr := Classify(tr.Prev, tr.Next)
-
-		if expectedErr != nil {
-			t.Fatalf("Classify(%+v, %+v) error = %v, want nil", tr.Prev, tr.Next, expectedErr)
-		}
-
-		if tr.Event != expectedEvent {
-			t.Errorf("Step(%+v, %v).Event = %v, want %v", c.prev, c.success, tr.Event, expectedEvent)
-		}
+			wantEvent, err := Classify(tr.Prev, tr.Next)
+			if err != nil {
+				t.Fatalf("Classify(%+v, %+v) error = %v, want nil", tr.Prev, tr.Next, err)
+			}
+			if tr.Event != wantEvent {
+				t.Errorf("Step(%+v, %v).Event = %v, want %v", c.prev, c.success, tr.Event, wantEvent)
+			}
+		})
 	}
 }
 
@@ -165,17 +124,81 @@ func TestStep_PausedStatusIsUnchangedAndReportsNone(t *testing.T) {
 // ----------- StateChanged -----------
 // checkstatus.Apply (#2) uses StateChanged to decide whether to move
 // check_status.state_changed_at, so counter-only changes must be false.
-// [ ] TestTransition_StateChangedTrueWhenStateDiffers
-// [ ] TestTransition_StateChangedFalseWhenOnlyCountersChange
-// [ ] TestTransition_StateChangedTrueForUnknownToUp
-//       EventCameUp isn't an incident, but the stored state did change.
+// [ ] TestTransition_StateChanged
+//
+//	state differs → true; only counters change → false;
+//	Unknown → Up → true (EventCameUp isn't an incident, but the stored state did change).
+func TestTransition_StateChanged(t *testing.T) {
+	cases := []struct {
+		name string
+		prev Status
+		next Status
+		want bool
+	}{
+		{
+			"state_differs",
+			Status{State: model.StateUp, Successes: 5},
+			Status{State: model.StateDown, Failures: 1},
+			true,
+		},
+		{
+			"only_counters_change",
+			Status{State: model.StateUp, Successes: 5},
+			Status{State: model.StateUp, Failures: 1},
+			false,
+		},
+		{
+			"unknown_to_up",
+			Status{State: model.StateUnknown},
+			Status{State: model.StateUp, Successes: 1},
+			true,
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tr := Transition{Prev: c.prev, Next: c.next}
+			if got := tr.StateChanged(); got != c.want {
+				t.Errorf("Transition{Prev: %+v, Next: %+v}.StateChanged() = %v, want %v", c.prev, c.next, got, c.want)
+			}
+		})
+	}
+}
 
 // ----------- Errors -----------
-// [ ] TestStep_InvalidStatusReturnsErrorAndZeroTransition
-// [ ] TestStep_InvalidThresholdsReturnsErrorAndZeroTransition
-// [ ] TestStep_ErrorsWrapTheUnderlyingSentinel
-//       errors.Is(err, ErrStatusMissingStateField) etc. still works.
+// [ ] TestStep_InvalidInputReturnsWrappedErrorAndZeroTransition
+//
+//	invalid status or thresholds → zero Transition, and errors.Is(err, sentinel)
+//	still works through Step.
 //
 // Note: Classify can't fail on output that Next produced, so the
 // "Classify returned an error" branch in Step can't be reached from a test.
 // Wrap and return it anyway, and don't chase coverage for it.
+func TestStep_InvalidInputReturnsWrappedErrorAndZeroTransition(t *testing.T) {
+	up := Status{State: model.StateUp, Successes: 5}
+
+	cases := []struct {
+		name       string
+		status     Status
+		thresholds Thresholds
+		wantErr    error
+	}{
+		{"missing_state", Status{State: ""}, defaultThresholds, ErrStatusMissingStateField},
+		{"unknown_state", Status{State: "invalid"}, defaultThresholds, ErrStatusUnknownState},
+		{"failure_threshold_zero", up, Thresholds{Failure: 0, Recovery: 3}, ErrThresholdsFailureTooLow},
+		{"recovery_threshold_zero", up, Thresholds{Failure: 3, Recovery: 0}, ErrThresholdsRecoveryTooLow},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tr, err := Step(c.status, true, c.thresholds)
+
+			if !errors.Is(err, c.wantErr) {
+				t.Errorf("Step(%+v, true, %+v) error = %v, want %v", c.status, c.thresholds, err, c.wantErr)
+			}
+			if tr != (Transition{}) {
+				t.Errorf("Step(%+v, true, %+v) = %+v, want zero Transition", c.status, c.thresholds, tr)
+			}
+		})
+	}
+}
