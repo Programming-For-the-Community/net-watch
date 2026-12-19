@@ -13,7 +13,7 @@ func Apply(r Row, res Result, t statemachine.Thresholds) (Row, statemachine.Even
 		return r, statemachine.EventNone, ErrMissingCheckedAt
 	}
 
-	if res.CheckedAt.Before(*r.LastCheckedAt) && r.LastCheckedAt != nil {
+	if r.LastCheckedAt != nil && res.CheckedAt.Before(*r.LastCheckedAt) {
 		return r, statemachine.EventNone, ErrStaleResult
 	}
 

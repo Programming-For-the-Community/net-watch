@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Pre-commit quality checks for every Go module in the repo.
+#
+# For each Go module (directory with a go.mod) that has staged .go files:
+#   1. golangci-lint fmt --diff  - gofmt + goimports; fails if any file in
+#                                  the module isn't formatted
+#   2. golangci-lint run         - the linters in /.golangci.yml, including
+#                                  the ones that mirror SonarQube's Go rules
+#   3. go test ./...             - the module's unit tests
+#
+# Each step runs even if an earlier one failed, so one commit attempt
+# reports everything.
+#
+# The checks run on the working tree, not on the staged snapshot, so a
+# partly staged file is checked as it is on disk.
+#
+# Enable once per clone:   git config core.hooksPath .githooks
+# Skip in an emergency:    git commit --no-verify
+
+set -uo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root" || exit 1
+
+mapfile -t staged < <(git diff --cached --name-only --diff-filter=ACMR -- '*.go')
+if [ "${#staged[@]}" -eq 0 ]; then
+  exit 0
+fi
+
+# go install names the v2 binary golangci-lint; some setups keep it as
+# golangci-lint-v2 to sit beside v1.
+lint=""
+for candidate in golangci-lint golangci-lint-v2; do
+  if command -v "$candidate" >/dev/null 2>&1; then
+    lint="$candidate"
+    break
+  fi
+done
+if [ -z "$lint" ]; then
+  echo "pre-commit: golangci-lint v2 not found on PATH." >&2
+  echo "  Install: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0" >&2
+  exit 1
+fi
+
+# Map each staged file to the nearest directory above it that has a go.mod.
+declare -A modules=()
+for file in "${staged[@]}"; do
+  dir="$(dirname "$file")"
+  while [ "$dir" != "." ] && [ ! -f "$dir/go.mod" ]; do
+    dir="$(dirname "$dir")"
+  done
+  if [ -f "$dir/go.mod" ]; then
+    modules["$dir"]=1
+  else
+    echo "pre-commit: $file is not inside a Go module; skipped." >&2
+  fi
+done
+
+failed=0
+for module in "${!modules[@]}"; do
+  echo "pre-commit: checking $module"
+
+  if ! (cd "$module" && "$lint" fmt --diff ./...); then
+    echo "pre-commit: $module has unformatted Go files." >&2
+    echo "  Fix with: (cd $module && $lint fmt ./...), then stage the changes." >&2
+    failed=1
+  fi
+
+  if ! (cd "$module" && "$lint" run ./...); then
+    echo "pre-commit: lint failed in $module." >&2
+    failed=1
+  fi
+
+  # No -race here, unlike CI: the race detector needs cgo and a C compiler,
+  # which a Windows dev machine often lacks.
+  if ! (cd "$module" && go test ./...); then
+    echo "pre-commit: tests failed in $module." >&2
+    failed=1
+  fi
+done
+
+if [ "$failed" -ne 0 ]; then
+  echo "pre-commit: commit blocked. Fix the issues above, or commit with --no-verify to skip." >&2
+  exit 1
+fi

@@ -3,3 +3,6 @@
 *.go    text eol=lf
 go.mod  text eol=lf
 go.sum  text eol=lf
+
+# Git hooks run under sh/bash, which chokes on CRLF.
+.githooks/*  text eol=lf

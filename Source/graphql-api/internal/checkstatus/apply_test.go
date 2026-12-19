@@ -218,6 +218,32 @@ func TestApply_UpdatesRow(t *testing.T) {
 	}
 }
 
+// [ ] TestApply_FirstResultOnNewRow
+//
+//	A row from New has LastCheckedAt == nil, so there is nothing for the
+//	result to be stale against. The first result for every new check takes
+//	this path. A panic is reported as a failure instead of aborting the run.
+func TestApply_FirstResultOnNewRow(t *testing.T) {
+	const call = "Apply(New(42, at(0)), success(10))"
+	defer func() {
+		if p := recover(); p != nil {
+			t.Fatalf("%s panicked: %v (is LastCheckedAt read before checking it for nil?)", call, p)
+		}
+	}()
+
+	got, ev := mustApply(t, call, New(testCheckID, at(0)), success(10), defaultThresholds)
+
+	assertRow(t, call, got, Row{
+		CheckID:        testCheckID,
+		Status:         statemachine.Status{State: model.StateUnknown, Successes: 1},
+		LastCheckedAt:  ptr(at(10)),
+		LastLatencyMs:  ptr(float32(15)),
+		LastNetworkID:  ptr(testNetworkID),
+		StateChangedAt: at(0),
+	})
+	assertEvent(t, call, ev, statemachine.EventNone)
+}
+
 // [ ] TestApply_MatchesStep
 //
 //	Status == Step(...).Next and the event == Step(...).Event across every

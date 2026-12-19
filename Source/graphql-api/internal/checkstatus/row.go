@@ -21,6 +21,7 @@ type Row struct {
 // NewRowFromResult returns an updated row from the provided result
 func (r Row) NewRowFromResult(res Result) Row {
 	newRow := r
+
 	newRow.LastCheckedAt = &res.CheckedAt
 	newRow.LastLatencyMs = res.LatencyMs
 	newRow.LastError = nil
