@@ -56,6 +56,13 @@ linters:
     presets:
       - std-error-handling
 
+issues:
+  # Report every issue. The defaults (50 per linter, 3 identical ones) hide
+  # the rest, so a fix-and-recommit loop in the pre-commit hook keeps
+  # turning up "new" issues.
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
 formatters:
   enable:
     - gofmt

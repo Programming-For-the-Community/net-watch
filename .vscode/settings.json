@@ -1,6 +1,6 @@
 {
   // Go: format and organize imports on save to match
-  // Source/graphql-api/.golangci.yml (gofmt + goimports), which CI enforces.
+  // the repo-root .golangci.yml (gofmt + goimports), which CI enforces.
   "[go]": {
     "editor.formatOnSave": true,
     "editor.defaultFormatter": "golang.go",

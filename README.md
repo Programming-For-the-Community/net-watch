@@ -78,6 +78,17 @@ The **GraphQL API is the single backend contract.** The Electron UI and the MCP 
 - Node.js LTS and Go (for development)
 - *(Optional)* an NVIDIA GPU with the NVIDIA Container Toolkit for faster local inference. On macOS, install [Ollama](https://ollama.com) on the host for GPU acceleration; NetWatch uses it automatically if it's running.
 
+### Pre-commit checks (Go)
+
+Before each commit, a git hook formats, lints and unit-tests every Go module that has staged changes, using the repo-root `.golangci.yml`. Some of its linters use the same rules and limits as the SonarQube findings shown in the editor. Enable it once per clone:
+
+```bash
+go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+git config core.hooksPath .githooks
+```
+
+`git commit --no-verify` skips the checks when you need to.
+
 ### Run the backend only
 
 ```bash
